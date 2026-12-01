@@ -6,6 +6,8 @@ import { LumenTideGame, readShotParams } from './game.js';
 const canvas = document.getElementById('game');
 const statusEl = document.getElementById('status');
 const game = new LumenTideGame(canvas, statusEl);
+// Debug handle for local play-testing only (never used by the game itself).
+window.__lumenTide = game;
 const { shot, seed } = readShotParams();
 
 if (shot === 'start') {
