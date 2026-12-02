@@ -5,14 +5,15 @@
 import { makeSeededRandom, randomInt, randomRange } from './seeded-random.js';
 import {
   ARENA_HEIGHT, ARENA_WIDTH, HUD_HEIGHT, PLAYER_SPEED,
-  createChaser, createComet, createMote, createPlayer, createPowerUp,
-  createShard, createShardChild, createSplitter, createBurst, distSq,
+  createChaser, createComet, createDasher, createMote, createPlayer, createPowerUp,
+  createShard, createShardChild, createSplitter, createBurst, createWeaver, distSq,
 } from './entities.js';
 import { waveFor, waveIntroText, waveClearBonus } from './waves.js';
 import {
-  awardExtraLife, awardNearMiss, awardWaveClear, catchComet, collectMote,
-  createScoreboard, loseMote, takeHit,
+  awardExtraLife, awardNearMiss, awardNova, awardPerfectWave, awardWaveClear,
+  catchComet, collectMote, createScoreboard, loseMote, takeHit,
 } from './scoring.js';
+import { checkFeverTrigger, feverActive, isPerfectWave, tickFever } from './risks.js';
 import { drawGameFrame, drawGameOverScreen, drawTitleScreen } from './render.js';
 import { SoundBank } from './sound.js';
 
@@ -48,6 +49,8 @@ export class LumenTideGame {
     this.shards = [];
     this.chasers = [];
     this.splitters = [];
+    this.weavers = [];
+    this.dashers = [];
     this.comets = [];
     this.powers = [];
     this.bursts = [];
@@ -60,6 +63,11 @@ export class LumenTideGame {
     this.waveSpawned = 0;
     this.waveTotal = 0;
     this.musicTimer = 0;
+    this.shakeTicks = 0;
+    this.shakeMag = 0;
+    this.hitStopTicks = 0;
+    this.waveMotesMissedStart = 0;
+    this.waveLivesStart = 3;
     this.buildWaveQueue(1);
   }
 
@@ -71,6 +79,8 @@ export class LumenTideGame {
     for (let i = 0; i < table.shards; i += 1) queue.push('shard');
     for (let i = 0; i < table.chasers; i += 1) queue.push('chaser');
     for (let i = 0; i < table.splitters; i += 1) queue.push('splitter');
+    for (let i = 0; i < (table.weavers || 0); i += 1) queue.push('weaver');
+    for (let i = 0; i < (table.dashers || 0); i += 1) queue.push('dasher');
     for (let i = 0; i < table.comets; i += 1) queue.push('comet');
     for (let i = 0; i < table.powers; i += 1) queue.push('power');
     // Shuffle with the seeded generator, but keep the first three spawns motes
@@ -88,6 +98,9 @@ export class LumenTideGame {
     this.spawnTimer = 0;
     this.bannerTicks = 150;
     this.bannerText = waveIntroText(waveNumber);
+    // Perfect-wave tracking: nothing lost since this wave began.
+    this.waveMotesMissedStart = this.board.motesMissed;
+    this.waveLivesStart = this.board.lives;
   }
 
   bindInput() {
@@ -158,6 +171,8 @@ export class LumenTideGame {
     else if (kind === 'shard') this.shards.push(createShard(this.random, x, HUD_HEIGHT + 10, speed));
     else if (kind === 'chaser') this.chasers.push(createChaser(this.random, x, HUD_HEIGHT + 10, speed));
     else if (kind === 'splitter') this.splitters.push(createSplitter(this.random, x, HUD_HEIGHT + 10, speed));
+    else if (kind === 'weaver') this.weavers.push(createWeaver(this.random, x, HUD_HEIGHT + 10, speed));
+    else if (kind === 'dasher') this.dashers.push(createDasher(this.random, x, HUD_HEIGHT + 10, speed));
     else if (kind === 'comet') this.comets.push(createComet(this.random, x, HUD_HEIGHT + 10));
     else if (kind === 'power') this.powers.push(createPowerUp(this.random, x, HUD_HEIGHT + 10, speed));
   }
@@ -246,6 +261,25 @@ export class LumenTideGame {
       comet.x += comet.vx * STEP;
       if (comet.x < 10 || comet.x > ARENA_WIDTH - 10) comet.vx *= -1;
     }
+    // Weavers ride a sine wave across the tide; dashers telegraph, then strike.
+    for (const weaver of this.weavers) {
+      weaver.y += weaver.vy * slowFactor * STEP;
+      weaver.x = weaver.baseX + Math.sin(this.tick * weaver.sineFreq + weaver.sinePhase) * weaver.sineAmp;
+      weaver.x = Math.max(20, Math.min(ARENA_WIDTH - 20, weaver.x));
+    }
+    for (const dasher of this.dashers) {
+      if (dasher.state === 'aim') {
+        dasher.y += dasher.vy * slowFactor * STEP;
+        dasher.aimTicks -= 1;
+        if (dasher.aimTicks <= 0) {
+          dasher.state = 'dash';
+          dasher.vx = dasher.dashDir * dasher.dashSpeed;
+          dasher.vy = 0;
+        }
+      } else {
+        dasher.x += dasher.vx * slowFactor * STEP;
+      }
+    }
     for (const power of this.powers) {
       power.y += power.vy * slowFactor * STEP;
       power.pulse += 0.08;
@@ -278,10 +312,22 @@ export class LumenTideGame {
       if (mote.collected) continue;
       if (distSq(mote.x, mote.y, player.x, player.y) < (reach + mote.radius) * (reach + mote.radius)) {
         mote.collected = true;
+        const comboBefore = this.board.combo;
         const points = collectMote(this.board, player.starTicks > 0);
         this.sound.playCollect(this.board.combo);
         this.bursts.push({ parts: createBurst(mote.x, mote.y, '#ffd54a', 8) });
         this.addFloater(mote.x, mote.y - 14, `+${points}`, '#ffd54a');
+        // Streak milestone: the floater names the bonus, not just the points.
+        if (this.board.milestoneBonus > 0) {
+          this.addFloater(mote.x, mote.y - 36, `COMBO x${this.board.milestoneCombo} BONUS +${this.board.milestoneBonus}`, '#ff9d2e');
+          this.board.milestoneBonus = 0;
+        }
+        // Crossing combo x12 ignites FEVER: everything pays double.
+        if (checkFeverTrigger(this.board, comboBefore)) {
+          this.sound.playFever();
+          this.addFloater(player.x, player.y - 52, 'FEVER x2!', '#ffd54a');
+          this.bursts.push({ parts: createBurst(player.x, player.y, '#ffd54a', 16) });
+        }
       }
     }
     this.motes = this.motes.filter((mote) => !mote.collected);
@@ -306,8 +352,8 @@ export class LumenTideGame {
       }
     }
     this.powers = this.powers.filter((power) => !power.collected);
-    // Deadly things: shards, chasers, splitters.
-    const hazards = [...this.shards, ...this.chasers, ...this.splitters];
+    // Deadly things: shards, chasers, splitters, weavers, dashers.
+    const hazards = [...this.shards, ...this.chasers, ...this.splitters, ...this.weavers, ...this.dashers];
     for (const hazard of hazards) {
       const hitDist = player.radius + hazard.radius - 4;
       if (distSq(hazard.x, hazard.y, player.x, player.y) < hitDist * hitDist) {
@@ -330,8 +376,38 @@ export class LumenTideGame {
     if (power === 'magnet') player.magnetTicks = 60 * 8;
     if (power === 'slow') player.slowTicks = 60 * 6;
     if (power === 'star') player.starTicks = 60 * 8;
+    if (power === 'nova') {
+      this.detonateNova();
+      return;
+    }
     this.sound.playPowerUp();
     this.addFloater(player.x, player.y - 30, `${power.toUpperCase()}!`, '#5ef2e0');
+  }
+
+  /** NOVA: clear every hazard on screen, +25 per hazard destroyed. */
+  detonateNova() {
+    const hazards = [...this.shards, ...this.chasers, ...this.splitters, ...this.weavers, ...this.dashers];
+    const points = awardNova(this.board, hazards.length);
+    for (const hazard of hazards) {
+      this.bursts.push({ parts: createBurst(hazard.x, hazard.y, '#e6ccff', 6) });
+    }
+    this.shards = [];
+    this.chasers = [];
+    this.splitters = [];
+    this.weavers = [];
+    this.dashers = [];
+    this.bursts.push({ parts: createBurst(this.player.x, this.player.y, '#ffffff', 24) });
+    this.shake(12, 6);
+    this.hitStopTicks = 3;
+    this.sound.playNova();
+    this.addFloater(this.player.x, this.player.y - 30, `NOVA! +${points}`, '#e6ccff');
+  }
+
+  /** Screen shake: magnitude decays over ticks; offsets come from the tick,
+   *  so a fixed seed replays the same shake. */
+  shake(ticks, magnitude) {
+    this.shakeTicks = ticks;
+    this.shakeMag = magnitude;
   }
 
   hitPlayer(kind) {
@@ -341,6 +417,7 @@ export class LumenTideGame {
       player.shieldTicks = 0;
       player.invulnerableTicks = 90;
       this.sound.playHit();
+      this.shake(8, 4);
       this.bursts.push({ parts: createBurst(player.x, player.y, '#5ef2e0', 12) });
       this.addFloater(player.x, player.y - 30, 'SHIELD DOWN!', '#5ef2e0');
       return;
@@ -349,9 +426,15 @@ export class LumenTideGame {
       ? 'A chaser hunted your lantern down.'
       : kind === 'splitter'
         ? 'A splitter burst apart on you.'
-        : 'Struck by a void shard.';
+        : kind === 'weaver'
+          ? 'A weaver coiled around your lantern.'
+          : kind === 'dasher'
+            ? 'A dasher crossed your light.'
+            : 'Struck by a void shard.';
     const livesLeft = takeHit(this.board, cause);
     this.sound.playHit();
+    this.shake(14, 7);
+    this.hitStopTicks = 6;
     this.bursts.push({ parts: createBurst(player.x, player.y, '#ff4d7e', 16) });
     player.invulnerableTicks = 120;
     player.x = ARENA_WIDTH / 2;
@@ -380,6 +463,12 @@ export class LumenTideGame {
     this.shards = this.shards.filter((shard) => shard.y <= ARENA_HEIGHT + 30);
     this.chasers = this.chasers.filter((chaser) => chaser.y <= ARENA_HEIGHT + 30);
     this.splitters = this.splitters.filter((splitter) => splitter.y <= ARENA_HEIGHT + 30);
+    this.weavers = this.weavers.filter((weaver) => weaver.y <= ARENA_HEIGHT + 30);
+    // Dashers leave sideways: an aiming dasher falls off the floor, a
+    // dashing one leaves through the arena's left or right edge.
+    this.dashers = this.dashers.filter((dasher) => (dasher.state === 'aim'
+      ? dasher.y <= ARENA_HEIGHT + 30
+      : dasher.x >= -30 && dasher.x <= ARENA_WIDTH + 30));
     this.comets = this.comets.filter((comet) => comet.y <= ARENA_HEIGHT + 30);
     this.powers = this.powers.filter((power) => power.y <= ARENA_HEIGHT + 30);
   }
@@ -388,6 +477,13 @@ export class LumenTideGame {
     this.tick += 1;
     if (this.bannerTicks > 0) this.bannerTicks -= 1;
     if (this.mode !== 'playing' || this.paused) return;
+    // Hit-stop: freeze the world a few ticks so every death lands.
+    if (this.hitStopTicks > 0) {
+      this.hitStopTicks -= 1;
+      return;
+    }
+    tickFever(this.board);
+    if (this.shakeTicks > 0) this.shakeTicks -= 1;
     const table = waveFor(this.wave);
     // Spawn from the queue on a fixed tick gap (deterministic).
     if (this.waveSpawned < this.waveTotal) {
@@ -409,11 +505,17 @@ export class LumenTideGame {
     }
     // Wave cleared: queue empty and nothing left on screen.
     const alive = this.motes.length + this.shards.length + this.chasers.length
-      + this.splitters.length + this.comets.length + this.powers.length;
+      + this.splitters.length + this.weavers.length + this.dashers.length
+      + this.comets.length + this.powers.length;
     if (this.waveSpawned >= this.waveTotal && alive === 0) {
       const bonus = awardWaveClear(this.board, this.wave);
       this.sound.playWaveClear();
       this.addFloater(ARENA_WIDTH / 2, 300, `WAVE CLEAR +${bonus}`, '#ffd54a');
+      // Perfect wave: no life and no mote lost since the wave began.
+      if (isPerfectWave(this.board, this.waveMotesMissedStart, this.waveLivesStart)) {
+        const perfect = awardPerfectWave(this.board, this.wave);
+        this.addFloater(ARENA_WIDTH / 2, 360, `PERFECT WAVE +${perfect}`, '#5ef2e0');
+      }
       if (this.wave % 2 === 0) {
         const extra = awardExtraLife(this.board);
         if (extra) this.addFloater(ARENA_WIDTH / 2, 330, 'EXTRA LIFE!', '#ff4d6d');
@@ -455,28 +557,31 @@ export class LumenTideGame {
   // Each shot replays a fixed seed, so the screenshots are real renders of
   // the game's own code and byte-stable across runs.
 
-  /** Title screen, untouched. */
+  /** Title screen, untouched — best score matches the game-over shot. */
   shotStart() {
     this.mode = 'title';
-    this.bestScore = 18720;
+    this.bestScore = 31480;
     this.draw();
   }
 
-  /** Mid-wave action: wave 4, score up, combo hot, hazards on screen. */
-  shotPlay(seed) {
+  /** Mid-wave action: wave 7, FEVER burning, combo hot, all five hazards. */
+  shotPlay(seed, waveNumber) {
+    const wave = waveNumber || 7;
     this.resetRun(seed);
     this.mode = 'playing';
-    this.board.score = 12450;
-    this.board.combo = 8;
-    this.board.bestCombo = 12;
-    this.board.motesCollected = 86;
-    this.board.nearMisses = 5;
-    this.wave = 4;
-    this.buildWaveQueue(4);
+    this.board.score = 24860;
+    this.board.combo = 18;
+    this.board.bestCombo = 22;
+    this.board.motesCollected = 148;
+    this.board.nearMisses = 11;
+    this.board.feverTicks = 60 * 7;
+    this.board.feverCount = 2;
+    this.wave = wave;
+    this.buildWaveQueue(wave);
     // Advance the simulation a fixed number of ticks so the scene is dense.
     for (let i = 0; i < 60 * 9; i += 1) {
       this.spawnTimer += 1;
-      const table = waveFor(4);
+      const table = waveFor(wave);
       if (this.waveSpawned < this.waveTotal && this.spawnTimer >= table.spawnGap) {
         this.spawnTimer = 0;
         this.spawnNext(table);
@@ -489,8 +594,48 @@ export class LumenTideGame {
     this.player.y = 380;
     this.player.shieldTicks = 60 * 6;
     this.player.starTicks = 60 * 4;
-    // A comet streaking across the upper middle, clear of the HUD badges.
+    // A weaver riding its sine, a dasher still telegraphing, a comet
+    // streaking across the upper middle, and a rare NOVA orb on screen.
+    this.weavers.push(createWeaver(this.random, 300, 250, 100));
+    const dasher = createDasher(this.random, 720, 210, 100);
+    dasher.aimTicks = 30;
+    this.dashers.push(dasher);
     this.comets.push(createComet(this.random, 600, 180));
+    this.powers.push({ kind: 'power', power: 'nova', x: 700, y: 300, vy: 40, radius: 13, pulse: 0, collected: false });
+    this.bannerTicks = 0;
+    this.draw();
+  }
+
+  /** The NOVA moment: wave 5, the detonation just cleared the screen. */
+  shotNova(seed) {
+    this.resetRun(seed);
+    this.mode = 'playing';
+    this.board.score = 9340;
+    this.board.combo = 11;
+    this.board.bestCombo = 14;
+    this.board.motesCollected = 74;
+    this.board.nearMisses = 6;
+    this.wave = 5;
+    this.buildWaveQueue(5);
+    for (let i = 0; i < 60 * 7; i += 1) {
+      this.spawnTimer += 1;
+      const table = waveFor(5);
+      if (this.waveSpawned < this.waveTotal && this.spawnTimer >= table.spawnGap) {
+        this.spawnTimer = 0;
+        this.spawnNext(table);
+      }
+      this.updateEntities();
+      this.tick += 1;
+    }
+    this.player.x = 480;
+    this.player.y = 400;
+    // Detonate the NOVA the player just grabbed, then leave two fresh
+    // shards so the frame still reads as a live wave. Drop any power-up
+    // orb parked over the combo meter so no label is ever obscured.
+    this.detonateNova();
+    this.powers = this.powers.filter((power) => power.y >= 160);
+    this.shards.push(createShard(this.random, 250, 200, 110));
+    this.shards.push(createShard(this.random, 760, 150, 110));
     this.bannerTicks = 0;
     this.draw();
   }
@@ -499,23 +644,27 @@ export class LumenTideGame {
   shotOver(seed) {
     this.resetRun(seed);
     this.mode = 'over';
-    this.board.score = 18720;
+    this.board.score = 31480;
     this.board.combo = 0;
-    this.board.bestCombo = 14;
-    this.board.motesCollected = 132;
-    this.board.nearMisses = 9;
-    this.board.cometsCaught = 2;
-    this.board.wavesCleared = 5;
-    this.board.lastDeathCause = 'Struck by a void shard on Wave 6.';
-    this.wave = 6;
+    this.board.bestCombo = 22;
+    this.board.motesCollected = 214;
+    this.board.nearMisses = 14;
+    this.board.cometsCaught = 3;
+    this.board.wavesCleared = 8;
+    this.board.feverCount = 3;
+    this.board.novaCount = 1;
+    this.board.perfectClears = 2;
+    this.board.lastDeathCause = 'A dasher crossed your light on Wave 9.';
+    this.wave = 9;
     this.draw();
   }
 }
 
-/** Read ?shot= and ?seed= from the page URL. */
+/** Read ?shot=, ?seed= and ?wave= from the page URL. */
 export function readShotParams() {
   const params = new URLSearchParams(window.location.search);
   const shot = params.get('shot');
   const seed = Number.parseInt(params.get('seed') || '7', 10);
-  return { shot, seed: Number.isFinite(seed) ? seed : 7 };
+  const wave = Number.parseInt(params.get('wave') || '7', 10);
+  return { shot, seed: Number.isFinite(seed) ? seed : 7, wave: Number.isFinite(wave) ? wave : 7 };
 }

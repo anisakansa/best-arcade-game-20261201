@@ -107,6 +107,43 @@ export function createShardChild(x, y, vx, speed) {
   };
 }
 
+/** A weaver: a sine-riding serpent that sways across the tide. */
+export function createWeaver(random, x, y, speed) {
+  return {
+    kind: 'weaver',
+    baseX: x,
+    x,
+    y,
+    vy: speed * 0.75,
+    sinePhase: random() * Math.PI * 2,
+    sineAmp: 55 + random() * 35,
+    sineFreq: 0.045 + random() * 0.02,
+    radius: 13,
+    spin: random() * Math.PI * 2,
+    passed: false,
+    nearMissed: false,
+  };
+}
+
+/** A dasher: telegraphs its line, then strikes sideways at full speed. */
+export function createDasher(random, x, y, speed) {
+  return {
+    kind: 'dasher',
+    x,
+    y,
+    vy: speed * 0.5,
+    vx: 0,
+    dashDir: random() < 0.5 ? -1 : 1,
+    dashSpeed: 520,
+    state: 'aim',
+    aimTicks: 45,
+    radius: 13,
+    spin: 0,
+    passed: false,
+    nearMissed: false,
+  };
+}
+
 /** A golden comet: fast, rare, worth a big bonus — the risk play. */
 export function createComet(random, x, y) {
   return {
@@ -121,9 +158,11 @@ export function createComet(random, x, y) {
   };
 }
 
-/** A power-up orb: shield, magnet, slow or star. */
+/** A power-up orb: shield, magnet, slow, star — and the rare nova. */
 export function createPowerUp(random, x, y, speed) {
-  const types = ['shield', 'magnet', 'slow', 'star'];
+  // Weighted table: nova is 1 in 13, so it stays a rare, earned moment.
+  const types = ['shield', 'shield', 'shield', 'magnet', 'magnet', 'magnet',
+    'slow', 'slow', 'slow', 'star', 'star', 'star', 'nova'];
   return {
     kind: 'power',
     power: types[Math.floor(random() * types.length)],

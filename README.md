@@ -9,11 +9,16 @@ An original arcade game for the [make.fun best arcade game bounty](https://make.
 **Lumen Tide** — you are the keeper of a lantern wisp adrift on a starlit tide.
 Steer with arrow keys, WASD or mouse. Gather falling star motes to build a
 combo that pays more with every catch in a row. Dodge void shards, chasers
-that hunt your light, and splitters that burst in two. Catch the rare golden
-comet for +500. Grab power-ups: shield, magnet, slow tide, double-star.
-A mote lost past the tide floor breaks your combo; a hit costs a life.
-Three lives. Waves escalate on a fixed, readable ladder. Game over names
-the cause of your death and shows your final score. Restart is instant (R).
+that hunt your light, splitters that burst in two, weavers that ride the
+tide in sine waves, and dashers that telegraph their line before striking
+sideways. Catch the rare golden comet for +500. Grab power-ups: shield,
+magnet, slow tide, double-star — and the rare NOVA, which clears every
+hazard on screen. Chain 12 motes to ignite FEVER: ten seconds of double
+points. Streak milestones pay at combo x10/x20/x30, and a wave cleared
+without losing a life or a mote pays a PERFECT bonus. A mote lost past the
+tide floor breaks your combo; a hit costs a life. Three lives. Waves
+escalate on a fixed, readable ladder. Game over names the cause of your
+death and shows your final score. Restart is instant (R).
 
 - **Play locally:** `node serve.ts`, then open http://localhost:8080
 - **Hand in:** `mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts`

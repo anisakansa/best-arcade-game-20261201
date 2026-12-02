@@ -81,6 +81,20 @@ export class SoundBank {
     });
   }
 
+  /** FEVER ignition: a fast five-note climb that says the tide pays double. */
+  playFever() {
+    const notes = [523.25, 659.25, 783.99, 1046.5, 1318.5];
+    notes.forEach((freq, i) => {
+      window.setTimeout(() => this.blip(freq, freq * 1.2, 0.14, 'square', 0.12), i * 55);
+    });
+  }
+
+  /** NOVA: a deep boom under a bright sparkle. */
+  playNova() {
+    this.blip(160, 30, 0.5, 'sawtooth', 0.3);
+    this.blip(1568, 2093, 0.4, 'sine', 0.15);
+  }
+
   /** Wave clear: a short fanfare. */
   playWaveClear() {
     const notes = [392.0, 523.25, 659.25, 783.99];

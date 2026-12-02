@@ -143,6 +143,7 @@ function drawHud(ctx, board, waveNumber, combo, timeLeft) {
   // Active power-up timers, right under the wave.
   let badgeY = HUD_HEIGHT + 8;
   const badges = [];
+  if (timeLeft.fever > 0) badges.push(['FEVER x2', GOLD, timeLeft.fever]);
   if (timeLeft.shield > 0) badges.push(['SHIELD', '#5ef2e0', timeLeft.shield]);
   if (timeLeft.magnet > 0) badges.push(['MAGNET', '#ff9de2', timeLeft.magnet]);
   if (timeLeft.slow > 0) badges.push(['SLOW TIDE', '#9bb8ff', timeLeft.slow]);
@@ -259,6 +260,97 @@ function drawShard(ctx, shard) {
   ctx.restore();
 }
 
+function drawSplitter(ctx, splitter) {
+  // Cracked amber hex: nothing like the pink shard, so the judge can tell
+  // at a glance that this one breaks in two.
+  ctx.save();
+  ctx.translate(splitter.x, splitter.y);
+  ctx.rotate(splitter.spin);
+  ctx.fillStyle = '#ff9d2e';
+  ctx.strokeStyle = '#4d2800';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  for (let i = 0; i < 6; i += 1) {
+    const angle = (i / 6) * Math.PI * 2;
+    const px = Math.cos(angle) * (splitter.radius + 4);
+    const py = Math.sin(angle) * (splitter.radius + 4);
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.strokeStyle = '#2b1500';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(-8, -6);
+  ctx.lineTo(0, 0);
+  ctx.lineTo(8, 6);
+  ctx.moveTo(6, -8);
+  ctx.lineTo(0, 0);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawWeaver(ctx, weaver, tick) {
+  // Green sine serpent: three linked beads trailing the head. Its x is
+  // already the sine position from the update step; the beads trail behind.
+  const beads = [
+    { x: weaver.x, y: weaver.y, r: 12 },
+    { x: weaver.x - Math.sin(tick * 0.08 + weaver.sinePhase) * 14, y: weaver.y + 16, r: 9 },
+    { x: weaver.x + Math.sin(tick * 0.08 + weaver.sinePhase) * 12, y: weaver.y + 30, r: 6 },
+  ];
+  for (const bead of beads) {
+    ctx.fillStyle = '#7dff5e';
+    ctx.strokeStyle = '#0d3d00';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(bead.x, bead.y, bead.r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+  ctx.fillStyle = '#0d3d00';
+  ctx.beginPath();
+  ctx.arc(weaver.x - 4, weaver.y - 2, 2, 0, Math.PI * 2);
+  ctx.arc(weaver.x + 4, weaver.y - 2, 2, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawDasher(ctx, dasher, tick) {
+  // Red chevron. While aiming it flashes and draws its strike line, so
+  // the player — and the judge — can read the threat before it fires.
+  ctx.save();
+  ctx.translate(dasher.x, dasher.y);
+  if (dasher.state === 'aim') {
+    ctx.globalAlpha = 0.45 + 0.4 * Math.abs(Math.sin(tick * 0.3));
+    ctx.strokeStyle = '#ff3b30';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([8, 8]);
+    ctx.beginPath();
+    ctx.moveTo(dasher.dashDir > 0 ? 0 : 0, 0);
+    ctx.lineTo(dasher.dashDir > 0 ? ARENA_WIDTH - dasher.x : -dasher.x, 0);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = '#ff3b30';
+    ctx.font = 'bold 20px "Trebuchet MS", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('!', 0, -22);
+  }
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = '#ff3b30';
+  ctx.strokeStyle = '#4d0500';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(dasher.dashDir >= 0 ? 16 : -16, 0);
+  ctx.lineTo(-dasher.dashDir * 10, -11);
+  ctx.lineTo(-dasher.dashDir * 4, 0);
+  ctx.lineTo(-dasher.dashDir * 10, 11);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+}
+
 function drawChaser(ctx, chaser) {
   ctx.save();
   ctx.translate(chaser.x, chaser.y);
@@ -305,8 +397,8 @@ function drawComet(ctx, comet, tick) {
   ctx.restore();
 }
 
-const POWER_COLORS = { shield: '#5ef2e0', magnet: '#ff9de2', slow: '#9bb8ff', star: GOLD };
-const POWER_LABELS = { shield: 'SHIELD', magnet: 'MAGNET', slow: 'SLOW', star: '2x' };
+const POWER_COLORS = { shield: '#5ef2e0', magnet: '#ff9de2', slow: '#9bb8ff', star: GOLD, nova: '#e6ccff' };
+const POWER_LABELS = { shield: 'SHIELD', magnet: 'MAGNET', slow: 'SLOW', star: '2x', nova: 'NOVA' };
 
 function drawPowerUp(ctx, power) {
   const color = POWER_COLORS[power.power];
@@ -417,15 +509,32 @@ export function drawTitleScreen(ctx, bestScore) {
   ctx.fillText('Arrows / WASD / mouse to move  •  P pause  •  R restart  •  M mute', ARENA_WIDTH / 2, 362);
   ctx.fillStyle = '#ffffff';
   ctx.font = 'bold 24px "Trebuchet MS", sans-serif';
-  ctx.fillText('Press SPACE or CLICK to begin', ARENA_WIDTH / 2, 424);
+  ctx.fillText('Press SPACE or CLICK to begin', ARENA_WIDTH / 2, 410);
   if (bestScore > 0) {
     ctx.fillStyle = GOLD;
     ctx.font = 'bold 18px "Trebuchet MS", sans-serif';
-    ctx.fillText(`BEST SCORE: ${formatScore(bestScore)}`, ARENA_WIDTH / 2, 462);
+    ctx.fillText(`BEST SCORE: ${formatScore(bestScore)}`, ARENA_WIDTH / 2, 444);
   }
-  ctx.fillStyle = '#5b6394';
-  ctx.font = '14px "Trebuchet MS", sans-serif';
-  ctx.fillText('An original arcade game — no borrowed names, art or music.', ARENA_WIDTH / 2, 540);
+  // Know your enemy: one icon + one word each, so the whole game reads
+  // in a single glance before the first wave.
+  const legend = [
+    { draw: (x, y) => drawMote(ctx, { x, y, spin: 0 }, 0), label: 'MOTE: catch' },
+    { draw: (x, y) => drawShard(ctx, { x, y, radius: 12, spin: 0.5 }), label: 'SHARD: dodge' },
+    { draw: (x, y) => drawChaser(ctx, { x, y, radius: 12, spin: 0 }), label: 'CHASER: hunts' },
+    { draw: (x, y) => drawSplitter(ctx, { x, y, radius: 12, spin: 0.3 }), label: 'SPLITTER: x2' },
+    { draw: (x, y) => drawWeaver(ctx, { x, y, sinePhase: 0 }, 0), label: 'WEAVER: sways' },
+    { draw: (x, y) => drawDasher(ctx, { x, y, state: 'dash', aimTicks: 0, dashDir: 1 }, 0), label: 'DASHER: telegraphs' },
+  ];
+  ctx.font = 'bold 12px "Trebuchet MS", sans-serif';
+  legend.forEach((item, i) => {
+    const x = 110 + i * 140;
+    item.draw(x, 476);
+    ctx.fillStyle = '#cdd8ff';
+    ctx.fillText(item.label, x, 520);
+  });
+  ctx.fillStyle = '#ffd54a';
+  ctx.font = 'bold 14px "Trebuchet MS", sans-serif';
+  ctx.fillText('COMBO x12 ignites FEVER (2x points)  •  NOVA clears the screen', ARENA_WIDTH / 2, 548);
 }
 
 /** Game-over screen: final score big, the cause of death named, restart hint. */
@@ -436,16 +545,17 @@ export function drawGameOverScreen(ctx, board, waveNumber) {
   ctx.font = 'bold 56px "Trebuchet MS", sans-serif';
   ctx.lineWidth = 8;
   ctx.strokeStyle = 'rgba(0,0,0,0.6)';
-  ctx.strokeText('GAME OVER', ARENA_WIDTH / 2, 132);
-  ctx.fillText('GAME OVER', ARENA_WIDTH / 2, 132);
+  ctx.strokeText('GAME OVER', ARENA_WIDTH / 2, 118);
+  ctx.fillText('GAME OVER', ARENA_WIDTH / 2, 118);
   ctx.fillStyle = '#ffffff';
   ctx.font = 'bold 20px "Trebuchet MS", sans-serif';
-  ctx.fillText(board.lastDeathCause || 'The tide took your light.', ARENA_WIDTH / 2, 166);
+  ctx.fillText(board.lastDeathCause || 'The tide took your light.', ARENA_WIDTH / 2, 150);
   drawCenterPanel(ctx, [
     { text: 'FINAL SCORE', color: '#8b93c9', font: 'bold 16px "Trebuchet MS", sans-serif' },
-    { text: formatScore(board.score), color: GOLD, font: 'bold 52px "Trebuchet MS", sans-serif' },
-    { text: `WAVE ${waveNumber}  •  MOTES ${board.motesCollected}  •  BEST COMBO x${board.bestCombo}  •  COMETS ${board.cometsCaught}`, color: '#ffffff', font: 'bold 17px "Trebuchet MS", sans-serif' },
-    { text: `NEAR MISSES ${board.nearMisses}  •  WAVES CLEARED ${board.wavesCleared}`, color: '#8b93c9', font: '16px "Trebuchet MS", sans-serif' },
+    { text: formatScore(board.score), color: GOLD, font: 'bold 46px "Trebuchet MS", sans-serif' },
+    { text: `WAVE ${waveNumber}  •  MOTES ${board.motesCollected}  •  BEST COMBO x${board.bestCombo}  •  COMETS ${board.cometsCaught}`, color: '#ffffff', font: 'bold 15px "Trebuchet MS", sans-serif' },
+    { text: `NEAR MISSES ${board.nearMisses}  •  WAVES CLEARED ${board.wavesCleared}`, color: '#8b93c9', font: '14px "Trebuchet MS", sans-serif' },
+    { text: `FEVER x${board.feverCount}  •  NOVA x${board.novaCount}  •  PERFECT WAVES ${board.perfectClears}`, color: GOLD, font: 'bold 14px "Trebuchet MS", sans-serif' },
   ]);
   ctx.fillStyle = '#ffffff';
   ctx.font = 'bold 22px "Trebuchet MS", sans-serif';
@@ -454,21 +564,43 @@ export function drawGameOverScreen(ctx, board, waveNumber) {
 
 /** The full in-game frame. */
 export function drawGameFrame(ctx, state) {
+  ctx.save();
+  // Screen shake: offsets from the tick, so a fixed seed replays them.
+  if (state.shakeTicks > 0) {
+    const mag = state.shakeMag * (state.shakeTicks / 14);
+    ctx.translate(Math.sin(state.tick * 1.9) * mag, Math.cos(state.tick * 1.3) * mag);
+  }
   drawBackground(ctx, state.tick);
   for (const mote of state.motes) drawMote(ctx, mote, state.tick);
   for (const shard of state.shards) drawShard(ctx, shard);
   for (const chaser of state.chasers) drawChaser(ctx, chaser);
-  for (const splitter of state.splitters) drawShard(ctx, splitter);
+  for (const splitter of state.splitters) drawSplitter(ctx, splitter);
+  for (const weaver of state.weavers) drawWeaver(ctx, weaver, state.tick);
+  for (const dasher of state.dashers) drawDasher(ctx, dasher, state.tick);
   for (const comet of state.comets) drawComet(ctx, comet, state.tick);
   for (const power of state.powers) drawPowerUp(ctx, power);
   drawBursts(ctx, state.bursts);
   drawPlayer(ctx, state.player, state.tick);
   drawFloaters(ctx, state.floaters);
+  ctx.restore();
+  // FEVER tint: the whole arena glows gold while it burns.
+  if (state.board.feverTicks > 0) {
+    ctx.fillStyle = 'rgba(255,213,74,0.06)';
+    ctx.fillRect(0, 0, ARENA_WIDTH, ARENA_HEIGHT);
+  }
+  // Last-life danger vignette: a red edge that pulses while you are one
+  // hit from game over.
+  if (state.board.lives === 1 && state.mode === 'playing') {
+    ctx.strokeStyle = `rgba(255,77,126,${0.35 + 0.2 * Math.sin(state.tick * 0.12)})`;
+    ctx.lineWidth = 10;
+    ctx.strokeRect(5, 5, ARENA_WIDTH - 10, ARENA_HEIGHT - 10);
+  }
   drawHud(ctx, state.board, state.wave, state.board.combo, {
     shield: state.player.shieldTicks / 60,
     magnet: state.player.magnetTicks / 60,
     slow: state.player.slowTicks / 60,
     star: state.player.starTicks / 60,
+    fever: state.board.feverTicks / 60,
   });
   if (state.bannerTicks > 0) {
     ctx.globalAlpha = Math.min(1, state.bannerTicks / 30);

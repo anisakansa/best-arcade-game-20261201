@@ -8,12 +8,14 @@ const statusEl = document.getElementById('status');
 const game = new LumenTideGame(canvas, statusEl);
 // Debug handle for local play-testing only (never used by the game itself).
 window.__lumenTide = game;
-const { shot, seed } = readShotParams();
+const { shot, seed, wave } = readShotParams();
 
 if (shot === 'start') {
   game.shotStart();
 } else if (shot === 'play') {
-  game.shotPlay(seed);
+  game.shotPlay(seed, wave);
+} else if (shot === 'nova') {
+  game.shotNova(seed);
 } else if (shot === 'over') {
   game.shotOver(seed);
 } else {
